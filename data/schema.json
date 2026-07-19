@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "title": "Arxiv Papers Dataset",
+  "title": "arXiv Papers Dataset",
   "type": "array",
   "items": {
     "type": "object",
@@ -8,8 +8,20 @@
       "id": {
         "type": "string"
       },
-      "metadata": {
-        "type": "object"
+      "title": {
+        "type": "string"
+      },
+      "authors": {
+        "type": "array"
+      },
+      "abstract": {
+        "type": "string"
+      },
+      "category": {
+        "type": "string"
+      },
+      "published": {
+        "type": "string"
       }
     }
   }
