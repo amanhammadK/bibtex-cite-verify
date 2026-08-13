@@ -11,6 +11,9 @@ def gen_arxiv(n=2000):
                   "cs.NE", "cs.RO", "stat.ML", "physics.optics", "math.CO",
                   "q-bio.GN", "eess.SP", "eess.IV"]
     cat_weights = [15, 20, 15, 12, 8, 6, 5, 5, 5, 10, 3, 3, 3, 3, 3]
+    cat_citations = {"cs.AI": 30, "cs.LG": 35, "cs.CV": 28, "cs.CL": 22, "cs.CR": 15,
+                     "cs.DB": 12, "cs.DC": 10, "cs.NE": 8, "cs.RO": 8, "stat.ML": 25,
+                     "physics.optics": 5, "math.CO": 4, "q-bio.GN": 6, "eess.SP": 5, "eess.IV": 5}
     title_templates = [
         "Efficient {method} for {task} in {domain}",
         "A Survey of {topic} Methods for {application}",
@@ -31,7 +34,9 @@ def gen_arxiv(n=2000):
              "Climate Modeling", "Autonomous Driving"]
     domains = ["Healthcare", "Finance", "Robotics", "NLP", "Computer Vision", "Bioinformatics",
                "Materials Science", "Climate Science", "Cybersecurity"]
-    authors_pool = [f"A. {random.choice(['Smith','Johnson','Lee','Wang','Garcia','Brown','Miller','Davis'])}" for _ in range(50)]
+    author_first = ["Smith", "Johnson", "Lee", "Wang", "Garcia", "Brown", "Miller", "Davis",
+                    "Chen", "Kim", "Patel", "Singh", "Zhang", "Liu", "Anderson", "Taylor"]
+    venues = ["NeurIPS", "ICML", "ICLR", "CVPR", "ACL", "AAAI", "EMNLP", "ECCV", "ICCV", "NAACL"]
     out = []
     base_time = datetime(2024, 1, 1)
     for i in range(n):
@@ -46,25 +51,43 @@ def gen_arxiv(n=2000):
             framework=random.choice(["BERT-GPT","AlphaFold-X","DeepMind-RL"]),
             description=random.choice(["A Deep Learning Approach","Scalable Solution","Transformer-Based Method"])
         )
-        abstract = f"We present a novel approach to {random.choice(tasks).lower()} using {random.choice(methods).lower()}. " \
-                   f"Our method achieves state-of-the-art results on {random.choice(domains).lower()} benchmarks. " \
-                   f"We demonstrate {random.choice(['significant','improved','consistent'])} performance gains " \
-                   f"over existing baselines with {random.choice(['reduced','comparable','improved'])} computational cost."
+        task_desc = random.choice(tasks).lower()
+        method_desc = random.choice(methods).lower()
+        domain_desc = random.choice(domains).lower()
+        abstract = (f"We present a novel approach to {task_desc} using {method_desc}. "
+                   f"Our method achieves state-of-the-art results on {domain_desc} benchmarks. "
+                   f"We demonstrate {random.choice(['significant','improved','consistent'])} performance gains "
+                   f"over existing baselines with {random.choice(['reduced','comparable','improved'])} computational cost.")
         submitted = base_time + timedelta(days=random.randint(0, 365))
-        authors = random.sample(authors_pool, random.randint(2, 6))
+        num_authors = random.choices([2,3,4,5,6], weights=[15,30,25,20,10], k=1)[0]
+        authors = [f"A. {random.choice(author_first)}" for _ in range(num_authors)]
+        has_venue = random.random() < 0.35
+        venue = random.choice(venues) if has_venue else None
+        base_citations = cat_citations.get(cat, 10)
+        citation_age = max(0.1, 1.0 - (submitted - base_time).days / 730)
+        citations = int(random.lognormvariate(math.log(base_citations), 1.2) * citation_age)
+        downloads = int(citations * random.uniform(5, 20) + random.lognormvariate(4, 1))
+        pages = random.choices(range(4, 25), weights=[5,10,20,25,15,10,5,3,2,1,1,1,1,1,1,1,1,1,1,1,1], k=1)[0]
         out.append({
             "id": f"arxiv_{i:06d}",
             "title": title,
             "abstract": abstract,
             "authors": authors,
-            "categories": [cat] + random.sample(categories, random.randint(0, 2)),
+            "categories": [cat] + random.sample([c for c in categories if c != cat], random.randint(0, 2)),
             "submitted_date": submitted.strftime("%Y-%m-%d"),
             "updated_date": (submitted + timedelta(days=random.randint(0, 30))).strftime("%Y-%m-%d"),
-            "journal_ref": f"Proceedings of {random.choice(['NeurIPS','ICML','ICLR','CVPR','ACL','AAAI'])} 2024" if random.random() < 0.3 else None,
-            "doi": f"10.{random.randint(1000,9999)}/2024.{random.randint(10000,99999)}" if random.random() < 0.2 else None,
-            "citations": random.randint(0, 500),
-            "downloads": random.randint(10, 10000),
-            "pages": random.randint(5, 30),
+            "journal_ref": f"Proceedings of {venue} 2024" if has_venue else None,
+            "doi": f"10.{random.randint(1000,9999)}/2024.{random.randint(10000,99999)}" if random.random() < 0.25 else None,
+            "citations": citations,
+            "downloads": downloads,
+            "pages": pages,
+            "author_count": num_authors,
+            "primary_category": cat,
+            "is_peer_reviewed": has_venue,
+            "citation_per_author": round(citations / max(num_authors, 1), 1),
+            "impact_factor": round(citations / max(downloads / 100, 1), 3),
+            "month": submitted.month,
+            "quarter": f"Q{(submitted.month - 1) // 3 + 1}",
         })
     return out
 
