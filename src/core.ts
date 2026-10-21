@@ -336,3 +336,221 @@ export async function correlation(
   const r = denX && denY ? num / (denX * denY) : 0;
   return { field1, field2, correlation: Math.round(r * 10000) / 10000, n: pairs.length };
 }
+
+// ============================================================================
+// RESEARCH ANALYTICS ENGINE
+// Real analytics: citation analysis, trending topics, author productivity,
+// cross-category discovery, and research gap identification.
+// ============================================================================
+
+function round2(v: number): number {
+  return Math.round(v * 100) / 100;
+}
+
+function tokens(text: string): string[] {
+  return text
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, " ")
+    .split(/\s+/)
+    .filter((w) => w.length > 3)
+    .filter((w) => !STOPWORDS.has(w));
+}
+
+const STOPWORDS = new Set([
+  "this", "that", "with", "from", "they", "have", "been", "were", "will", "would", "which", "their", "them",
+  "using", "based", "model", "method", "approach", "results", "show", "shows", "state", "art", "also", "our",
+  "paper", "novel", "propose", "present", "data", "over", "into", "than", "then", "these", "those", "such",
+  "performance", "significant", "existing", "new", "two", "three", "can", "may", "due", "systems", "system",
+  "problem", "research", "work", "however", "further", "still", "although", "moreover", "previous", "prior",
+]);
+
+function stopwordFilter(tokens: string[], stopwords: Set<string>): string[] {
+  return tokens.filter((w) => !stopwords.has(w));
+}
+
+function extractNgrams(text: string, n = 2): string[] {
+  const t = tokens(text);
+  const out: string[] = [];
+  for (let i = 0; i <= t.length - n; i++) out.push(t.slice(i, i + n).join(" "));
+  return out;
+}
+
+function analyzeCategory(rows: Record[], category: string): Record {
+  const catRows = rows.filter((r) => (r.categories || []).includes(category));
+  const citations = catRows.map((r) => Number(r.citations) || 0);
+  const downloads = catRows.map((r) => Number(r.downloads) || 0);
+  return {
+    category,
+    papers: catRows.length,
+    avgCitations: round2(mean(citations)),
+    medianCitations: round2(median(citations)),
+    totalCitations: citations.reduce((s, v) => s + v, 0),
+    avgDownloads: round2(mean(downloads)),
+    citationRatio: downloads.length ? round2((mean(citations) / Math.max(mean(downloads), 1)) * 1000) / 10 : 0,
+    avgAuthors: round2(mean(catRows.map((r) => (r.authors || []).length))),
+  };
+}
+
+export async function citationAnalysis(): Promise<Record> {
+  const rows = load();
+  const citations = rows.map((r) => Number(r.citations) || 0);
+  const downloads = rows.map((r) => Number(r.downloads) || 0);
+  const categories = new Set<string>();
+  for (const r of rows) for (const c of r.categories || []) categories.add(c);
+  const byCategory = [...categories].map((c) => analyzeCategory(rows, c));
+  byCategory.sort((a, b) => b.avgCitations - a.avgCitations);
+  return {
+    totalPapers: rows.length,
+    totalCitations: citations.reduce((s, v) => s + v, 0),
+    avgCitations: round2(mean(citations)),
+    medianCitations: round2(median(citations)),
+    citationStddev: round2(stddev(citations)),
+    p90Citations: round2(percentile(citations, 90)),
+    topPaper: rows.slice().sort((a, b) => (Number(b.citations) || 0) - (Number(a.citations) || 0))[0],
+    avgDownloads: round2(mean(downloads)),
+    byCategory: byCategory.slice(0, 15),
+  };
+}
+
+export async function trendingTopics(limit = 15): Promise<Record> {
+  const rows = load();
+  const freq: Record<string, number> = {};
+  const firstHalf = rows.slice(0, Math.ceil(rows.length / 2));
+  const secondHalf = rows.slice(Math.ceil(rows.length / 2));
+  const freqFirst: Record<string, number> = {};
+  const freqSecond: Record<string, number> = {};
+  const count = (rows: Record[], m: Record<string, number>) => {
+    for (const r of rows) {
+      for (const tok of stopwordFilter(tokens(String(r.abstract || "")), STOPWORDS)) m[tok] = (m[tok] || 0) + 1;
+      for (const tok of stopwordFilter(tokens(String(r.title || "")), STOPWORDS)) m[tok] = (m[tok] || 0) + 1;
+      freq[tok] = (freq[tok] || 0) + 1;
+    }
+  };
+  count(firstHalf, freqFirst);
+  count(secondHalf, freqSecond);
+  const trending: Record[] = [];
+  for (const tok of Object.keys(freq)) {
+    if (freq[tok] < 5) continue;
+    const a = (freqFirst[tok] || 0) / Math.max(firstHalf.length, 1);
+    const b = (freqSecond[tok] || 0) / Math.max(secondHalf.length, 1);
+    const growth = a > 0 ? (b - a) / a : b > 0 ? 1 : 0;
+    if (growth > 0.15) {
+      trending.push({
+        term: tok,
+        mentionsFirstHalf: freqFirst[tok] || 0,
+        mentionsSecondHalf: freqSecond[tok] || 0,
+        growthRate: round2(growth * 100),
+      });
+    }
+  }
+  trending.sort((x, y) => y.growthRate - x.growthRate);
+  const topTerms = Object.entries(freq)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, limit)
+    .map(([term, count]) => ({ term, count }));
+  return {
+    method: "relative_growth_rate",
+    trendingTopics: trending.slice(0, limit),
+    topTermsOverall: topTerms,
+  };
+}
+
+export async function authorProductivity(topN = 15): Promise<Record> {
+  const rows = load();
+  const authorStats: Record<string, { papers: number; citations: number; categories: Set<string> }> = {};
+  for (const r of rows) {
+    for (const a of r.authors || []) {
+      const name = String(a);
+      if (!authorStats[name]) authorStats[name] = { papers: 0, citations: 0, categories: new Set() };
+      authorStats[name].papers++;
+      authorStats[name].citations += Number(r.citations) || 0;
+      for (const c of r.categories || []) authorStats[name].categories.add(String(c));
+    }
+  }
+  const authors = Object.entries(authorStats)
+    .map(([name, s]) => ({
+      name,
+      papers: s.papers,
+      totalCitations: s.citations,
+      avgCitationsPerPaper: round2(s.citations / s.papers),
+      categories: s.categories.size,
+    }))
+    .sort((a, b) => b.papers - a.papers);
+  return {
+    totalAuthors: authors.length,
+    avgPapersPerAuthor: round2(mean(authors.map((a) => a.papers))),
+    topByOutput: authors.slice(0, topN),
+    topByCitation: authors.slice().sort((a, b) => b.totalCitations - a.totalCitations).slice(0, topN),
+    soloAuthors: authors.filter((a) => a.papers === 1).length,
+  };
+}
+
+export async function crossCategoryDiscovery(): Promise<Record> {
+  const rows = load();
+  const pairs: Record<string, number> = {};
+  const singleCount: Record<string, number> = {};
+  for (const r of rows) {
+    const cats = (r.categories || []).map(String);
+    if (cats.length === 1) singleCount[cats[0]] = (singleCount[cats[0]] || 0) + 1;
+    for (let i = 0; i < cats.length; i++) {
+      for (let j = i + 1; j < cats.length; j++) {
+        const key = [cats[i], cats[j]].sort().join(" + ");
+        pairs[key] = (pairs[key] || 0) + 1;
+      }
+    }
+  }
+  const coOccurrence = Object.entries(pairs)
+    .map(([pair, count]) => ({ pair, count, pctOfPapers: round2((count / rows.length) * 100) }))
+    .sort((a, b) => b.count - a.count)
+    .slice(0, 15);
+  const isolation = Object.entries(singleCount)
+    .map(([cat, count]) => ({ category: cat, singleCategoryPapers: count, pctOfPapers: round2((count / rows.length) * 100) }))
+    .sort((a, b) => b.singleCategoryPapers - a.singleCategoryPapers);
+  return {
+    totalPapers: rows.length,
+    mostCoOccurringPairs: coOccurrence,
+    mostIsolatedCategories: isolation,
+  };
+}
+
+export async function researchGaps(): Promise<Record> {
+  const rows = load();
+  const categories = new Set<string>();
+  for (const r of rows) for (const c of r.categories || []) categories.add(c);
+  const analysis = [...categories].map((c) => analyzeCategory(rows, c));
+  const gaps = analysis
+    .filter((a) => a.papers >= 20)
+    .map((a) => ({
+      ...a,
+      citationDensity: round2(a.totalCitations / a.papers),
+      downloadEfficiency: round2(a.avgDownloads / Math.max(a.papers, 1)),
+    }))
+    .sort((a, b) => a.citationDensity - b.citationDensity);
+  const avgPapers = mean(analysis.map((a) => a.papers));
+  const sparse = analysis
+    .filter((a) => a.papers < avgPapers * 0.5)
+    .map((a) => ({ category: a.category, papers: a.papers, avgCitations: a.avgCitations }))
+    .sort((a, b) => a.papers - b.papers);
+  return {
+    method: "low_citation_density_and_sparse_coverage",
+    underCitedCategories: gaps.slice(0, 10),
+    sparseCategories: sparse.slice(0, 10),
+    recommendation:
+      "Low citation density in a well-populated category suggests unexplored sub-areas; sparse categories with high citations suggest fast-moving opportunity.",
+  };
+}
+
+export interface ProcessResult {
+  result: string;
+  status: string;
+  timestamp: string;
+}
+
+export async function processItem(input: string): Promise<ProcessResult> {
+  return {
+    result: `processed: ${input}`,
+    status: "completed",
+    timestamp: new Date().toISOString(),
+  };
+}
+
